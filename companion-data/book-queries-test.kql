@@ -1,0 +1,725 @@
+// KQL Field Guide: every query in the book, in order, for a test run against setup-book.kql.
+// Run setup-book.kql first. Each query below starts with a '// ===== Qnn' line; run them one at a time.
+// Placeholders are filled with the companion data's values. Sentinel-only queries are listed but marked SKIP.
+
+// ===== Q01 (01-five-operators.md)
+SigninLogs
+| take 10
+
+// ===== Q02 (01-five-operators.md)
+SigninLogs
+| where TimeGenerated > ago(24h)
+| where ResultType != "0"
+| take 20
+
+// ===== Q03 (01-five-operators.md)
+SigninLogs
+| where TimeGenerated > ago(7d)
+| where UserPrincipalName =~ "j.murphy@contoso.com"
+| where AppDisplayName has "Exchange"
+
+// ===== Q04 (01-five-operators.md)
+SigninLogs
+| where TimeGenerated > ago(1h)
+| summarize count() by UserPrincipalName
+
+// ===== Q05 (01-five-operators.md)
+SigninLogs
+| where TimeGenerated > ago(24h)
+| where ResultType != "0"
+| summarize FailedAttempts = count() by UserPrincipalName
+
+// ===== Q06 (01-five-operators.md)
+SigninLogs
+| where TimeGenerated > ago(24h)
+| where ResultType != "0"
+| summarize FailedAttempts = count(),
+    DistinctIPs = dcount(IPAddress),
+    LastFailure = max(TimeGenerated)
+    by UserPrincipalName
+
+// ===== Q07 (01-five-operators.md)
+SigninLogs
+| where TimeGenerated > ago(24h)
+| where ResultType != "0"
+| summarize FailedAttempts = count() by UserPrincipalName, bin(TimeGenerated, 15m)
+
+// ===== Q08 (01-five-operators.md)
+SigninLogs
+| where TimeGenerated > ago(24h)
+| where ResultType != "0"
+| summarize FailedAttempts = count() by UserPrincipalName
+| sort by FailedAttempts desc
+
+// ===== Q09 (01-five-operators.md)
+SigninLogs
+| where TimeGenerated > ago(1h)
+| project TimeGenerated, UserPrincipalName, IPAddress, AppDisplayName, ResultType
+
+// ===== Q10 (01-five-operators.md)
+SigninLogs
+| where TimeGenerated > ago(1h)
+| project TimeGenerated, User = UserPrincipalName, IPAddress,
+    Country = tostring(LocationDetails.countryOrRegion)
+
+// ===== Q11 (01-five-operators.md)
+SigninLogs
+| where TimeGenerated > ago(1h)
+| extend Failed = ResultType != "0"
+
+// ===== Q12 (01-five-operators.md)
+let Lookback = 1d;
+let Threshold = 10;
+SigninLogs
+| where TimeGenerated > ago(Lookback)
+| where ResultType != "0"
+| summarize FailedAttempts = count() by UserPrincipalName
+| where FailedAttempts >= Threshold
+
+// ===== Q13 (02-resulttype-codes.md)
+// Lookback for the hunt
+let Lookback = 1d;
+// Interrupts and expected prompts: steps in a normal sign-in, not failures
+let NotFailures = dynamic(["0", "50140", "50074", "50076", "70044"]);
+SigninLogs
+| where TimeGenerated > ago(Lookback)
+// Drop successes and the expected interrupts before counting anything
+| where ResultType !in (NotFailures)
+// What's left: real failures, per user and reason
+| summarize FailedAttempts = count() by UserPrincipalName, ResultType, ResultDescription
+| sort by FailedAttempts desc
+
+// ===== Q14 (02-resulttype-codes.md)
+// A week is enough to see the normal mix
+let Lookback = 7d;
+SigninLogs
+| where TimeGenerated > ago(Lookback)
+// One row per code, with how often it happens and to how many people
+| summarize SignIns = count(), Users = dcount(UserPrincipalName)
+    by ResultType, ResultDescription
+| sort by SignIns desc
+
+// ===== Q15 (03-password-spray.md)
+SigninLogs
+| where TimeGenerated > ago(7d)
+| where ResultType == "50126"
+| take 20
+
+// ===== Q16 (03-password-spray.md)
+SigninLogs
+| where TimeGenerated > ago(1d)
+| where ResultType == "50126"
+| summarize DistinctUsers = dcount(UserPrincipalName),
+    Attempts = count()
+    by IPAddress, bin(TimeGenerated, 1h)
+| where DistinctUsers >= 15
+| sort by DistinctUsers desc
+
+// ===== Q17 (03-password-spray.md)
+let Lookback = 1d;      // how far back to look
+let Threshold = 15;     // distinct accounts before a source counts as spraying
+let SprayIPs = SigninLogs
+    | where TimeGenerated > ago(Lookback)
+    | where ResultType == "50126"
+    | summarize DistinctUsers = dcount(UserPrincipalName),
+        FirstSpray = min(TimeGenerated)
+        by IPAddress
+    | where DistinctUsers >= Threshold;
+SigninLogs
+| where TimeGenerated > ago(Lookback)
+| where ResultType == "0"
+| join kind=inner SprayIPs on IPAddress
+| where TimeGenerated > FirstSpray    // only successes after the spray began
+| project TimeGenerated, UserPrincipalName, IPAddress,
+    DistinctUsers, Location, AppDisplayName
+| sort by TimeGenerated desc
+
+// ===== Q18 (03-password-spray.md)
+SigninLogs
+| where TimeGenerated > ago(30d)
+| where ResultType == "50126"
+| summarize DistinctUsers = dcount(UserPrincipalName) by IPAddress, bin(TimeGenerated, 1h)
+| summarize WorstHour = max(DistinctUsers), BusyHours = countif(DistinctUsers >= 5) by IPAddress
+| top 20 by WorstHour
+
+// ===== Q19 (03-password-spray.md)
+let KnownEgress = dynamic(["198.51.100.10", "198.51.100.20"]);   // 198.51.100.10, 198.51.100.20
+SigninLogs
+| where TimeGenerated > ago(1d)
+| where IPAddress !in (KnownEgress)          // excluded on purpose, and visibly
+| where ResultType == "50126"
+| summarize DistinctUsers = dcount(UserPrincipalName),
+    Attempts = count()
+    by IPAddress, bin(TimeGenerated, 1h)
+| where DistinctUsers >= 15
+| sort by DistinctUsers desc
+
+// ===== Q20 (04-mfa-fatigue.md)
+SigninLogs
+| where TimeGenerated > ago(7d)
+| where ResultType == "500121"
+| take 20
+
+// ===== Q21 (04-mfa-fatigue.md)
+SigninLogs
+| where TimeGenerated > ago(1d)
+| where ResultType == "500121"
+| summarize FailedPrompts = count() by UserPrincipalName, bin(TimeGenerated, 15m)
+| where FailedPrompts >= 8
+| sort by FailedPrompts desc
+
+// ===== Q22 (04-mfa-fatigue.md)
+let Lookback = 1d;      // how far back to look
+let Threshold = 8;      // failed prompts before an account counts as bombed
+let Failures = SigninLogs
+    | where TimeGenerated > ago(Lookback)
+    | where ResultType == "500121"
+    | summarize FailedPrompts = count(), LastFail = max(TimeGenerated)
+        by UserPrincipalName
+    | where FailedPrompts >= Threshold;
+SigninLogs
+| where TimeGenerated > ago(Lookback)
+| where ResultType == "0"
+| join kind=inner Failures on UserPrincipalName
+| where TimeGenerated > LastFail
+| project UserPrincipalName, FailedPrompts, LastFail,
+    SuccessAt = TimeGenerated, IPAddress, Location, AppDisplayName
+
+// ===== Q23 (04-mfa-fatigue.md)
+SigninLogs
+| where TimeGenerated > ago(30d)
+| where ResultType == "500121"
+| summarize FailedPrompts = count() by UserPrincipalName, bin(TimeGenerated, 15m)
+| summarize WorstWindow = max(FailedPrompts), BadWindows = countif(FailedPrompts >= 3)
+    by UserPrincipalName
+| top 20 by WorstWindow
+
+// ===== Q24 (05-impossible-travel.md)
+SigninLogs
+| where TimeGenerated > ago(1d)
+| where ResultType == "0"
+| project TimeGenerated, UserPrincipalName, IPAddress,
+    City = tostring(LocationDetails.city),
+    Country = tostring(LocationDetails.countryOrRegion),
+    Lat = toreal(LocationDetails.geoCoordinates.latitude),
+    Lon = toreal(LocationDetails.geoCoordinates.longitude)
+| take 20
+
+// ===== Q25 (05-impossible-travel.md)
+SigninLogs
+| where TimeGenerated > ago(1d)
+| where ResultType == "0"
+| project TimeGenerated, UserPrincipalName,
+    Lat = toreal(LocationDetails.geoCoordinates.latitude),
+    Lon = toreal(LocationDetails.geoCoordinates.longitude),
+    City = tostring(LocationDetails.city)
+| where isnotempty(Lat) and isnotempty(Lon)
+| order by UserPrincipalName asc, TimeGenerated asc
+| extend PrevLat = prev(Lat), PrevLon = prev(Lon),
+    PrevTime = prev(TimeGenerated), PrevUser = prev(UserPrincipalName),
+    PrevCity = prev(City)
+| where UserPrincipalName == PrevUser
+
+// ===== Q26 (05-impossible-travel.md)
+let Lookback = 1d;            // how far back to look
+let SpeedThresholdKmh = 900;  // roughly airliner speed; anything faster is suspicious
+let MinDistanceKm = 500;      // ignore short hops; IP location often jumps a few hundred km
+// Step 1: successful sign-ins that carry both coordinates
+SigninLogs
+| where TimeGenerated > ago(Lookback)
+| where ResultType == "0"
+| project TimeGenerated, UserPrincipalName, IPAddress,
+    Lat = toreal(LocationDetails.geoCoordinates.latitude),
+    Lon = toreal(LocationDetails.geoCoordinates.longitude),
+    City = tostring(LocationDetails.city)
+| where isnotempty(Lat) and isnotempty(Lon)
+// Step 2: each user's sign-ins in time order, paired with the one before
+| order by UserPrincipalName asc, TimeGenerated asc
+| extend PrevLat = prev(Lat), PrevLon = prev(Lon),
+    PrevTime = prev(TimeGenerated), PrevUser = prev(UserPrincipalName),
+    PrevCity = prev(City), PrevIP = prev(IPAddress)
+| where UserPrincipalName == PrevUser
+// Step 3: distance and time between the pair, then the speed that implies
+| extend DistanceKm = geo_distance_2points(Lon, Lat, PrevLon, PrevLat) / 1000
+| where DistanceKm >= MinDistanceKm
+| extend HoursApart = datetime_diff('millisecond', TimeGenerated, PrevTime) / 3600000.0
+| extend SpeedKmh = iff(HoursApart > 0, DistanceKm / HoursApart, real(+inf))
+// Step 4: keep only speeds no traveller could manage
+| where SpeedKmh > SpeedThresholdKmh
+| project TimeGenerated, UserPrincipalName, PrevCity, City, PrevIP, IPAddress,
+    DistanceKm, HoursApart, SpeedKmh
+| sort by SpeedKmh desc
+
+// ===== Q27 (05-impossible-travel.md)
+let Lookback = 30d;
+let MinDistanceKm = 500;
+SigninLogs
+| where TimeGenerated > ago(Lookback)
+| where ResultType == "0"
+| project TimeGenerated, UserPrincipalName, IPAddress,
+    Lat = toreal(LocationDetails.geoCoordinates.latitude),
+    Lon = toreal(LocationDetails.geoCoordinates.longitude),
+    City = tostring(LocationDetails.city)
+| where isnotempty(Lat) and isnotempty(Lon)
+| order by UserPrincipalName asc, TimeGenerated asc
+| extend PrevLat = prev(Lat), PrevLon = prev(Lon),
+    PrevTime = prev(TimeGenerated), PrevUser = prev(UserPrincipalName)
+| where UserPrincipalName == PrevUser
+| extend DistanceKm = geo_distance_2points(Lon, Lat, PrevLon, PrevLat) / 1000
+| where DistanceKm >= MinDistanceKm
+| extend HoursApart = datetime_diff('millisecond', TimeGenerated, PrevTime) / 3600000.0
+| extend SpeedKmh = iff(HoursApart > 0, DistanceKm / HoursApart, real(+inf))
+| where SpeedKmh > 900
+| summarize Hits = count(), Users = dcount(UserPrincipalName) by City, IPAddress
+| top 20 by Hits
+
+// ===== Q28 (05-impossible-travel.md)
+let Lookback = 1d;
+let SpeedThresholdKmh = 900;
+let MinDistanceKm = 500;
+let KnownRanges = dynamic(["198.51.100.64/26", "203.0.113.224/27"]);   // [VPN_EGRESS_RANGE], [PROXY_RANGE]
+SigninLogs
+| where TimeGenerated > ago(Lookback)
+| where ResultType == "0"
+| project TimeGenerated, UserPrincipalName, IPAddress,
+    Lat = toreal(LocationDetails.geoCoordinates.latitude),
+    Lon = toreal(LocationDetails.geoCoordinates.longitude),
+    City = tostring(LocationDetails.city),
+    DeviceId = tostring(DeviceDetail.deviceId)
+| where isnotempty(Lat) and isnotempty(Lon)
+| order by UserPrincipalName asc, TimeGenerated asc
+| extend PrevLat = prev(Lat), PrevLon = prev(Lon),
+    PrevTime = prev(TimeGenerated), PrevUser = prev(UserPrincipalName),
+    PrevCity = prev(City), PrevIP = prev(IPAddress), PrevDevice = prev(DeviceId)
+| where UserPrincipalName == PrevUser
+// New: known VPN and proxy ranges on either side of the pair
+| where not(ipv4_is_in_any_range(IPAddress, KnownRanges))
+    and not(ipv4_is_in_any_range(PrevIP, KnownRanges))
+// New: same device on both sides is almost always the user themselves
+| where DeviceId != PrevDevice or isempty(DeviceId)
+| extend DistanceKm = geo_distance_2points(Lon, Lat, PrevLon, PrevLat) / 1000
+| where DistanceKm >= MinDistanceKm
+| extend HoursApart = datetime_diff('millisecond', TimeGenerated, PrevTime) / 3600000.0
+| extend SpeedKmh = iff(HoursApart > 0, DistanceKm / HoursApart, real(+inf))
+| where SpeedKmh > SpeedThresholdKmh
+| project TimeGenerated, UserPrincipalName, PrevCity, City, PrevIP, IPAddress,
+    DistanceKm, HoursApart, SpeedKmh
+| sort by SpeedKmh desc
+
+// ===== Q29 (06-break-glass.md)
+let BreakGlass = dynamic(["breakglass1@contoso.onmicrosoft.com",
+                          "breakglass2@contoso.onmicrosoft.com"]);
+SigninLogs
+| where TimeGenerated > ago(90d)
+| where UserPrincipalName in~ (BreakGlass)
+| project TimeGenerated, UserPrincipalName, ResultType, IPAddress,
+    City = tostring(LocationDetails.city), AppDisplayName
+| sort by TimeGenerated desc
+
+// ===== Q30 (06-break-glass.md)
+let BreakGlass = dynamic(["breakglass1@contoso.onmicrosoft.com",
+                          "breakglass2@contoso.onmicrosoft.com"]);
+SigninLogs
+| where TimeGenerated > ago(1h)
+| where UserPrincipalName in~ (BreakGlass)
+| where ResultType == "0"
+| project TimeGenerated, UserPrincipalName, IPAddress,
+    City = tostring(LocationDetails.city), AppDisplayName
+
+// ===== Q31 (06-break-glass.md)
+let BreakGlass = dynamic(["breakglass1@contoso.onmicrosoft.com",
+                          "breakglass2@contoso.onmicrosoft.com"]);
+SigninLogs
+| where TimeGenerated > ago(1h)
+| where UserPrincipalName in~ (BreakGlass)
+| summarize Attempts = count(),
+    Succeeded = countif(ResultType == "0"),
+    Codes = make_set(ResultType),
+    IPs = make_set(IPAddress)
+    by UserPrincipalName
+
+// ===== Q32 (06-break-glass.md)
+let BreakGlass = dynamic(["breakglass1@contoso.onmicrosoft.com",
+                          "breakglass2@contoso.onmicrosoft.com"]);
+AuditLogs
+| where TimeGenerated > ago(1d)
+| where tostring(TargetResources) has_any (BreakGlass)
+| project TimeGenerated, OperationName, Result,
+    InitiatedBy = coalesce(tostring(InitiatedBy.user.userPrincipalName),
+                           tostring(InitiatedBy.app.displayName)),
+    Target = tostring(TargetResources[0].userPrincipalName)
+| sort by TimeGenerated desc
+
+// ===== Q33 (07-privileged-roles.md)
+AuditLogs
+| where TimeGenerated > ago(7d)
+| where Category == "RoleManagement"
+| project TimeGenerated, OperationName, Result, InitiatedBy, TargetResources
+| take 20
+
+// ===== Q34 (07-privileged-roles.md)
+AuditLogs
+| where TimeGenerated > ago(7d)
+| where Category == "RoleManagement"
+| where OperationName has_any ("Add member to role", "Add eligible member to role")
+| where OperationName !has_any ("request", "requested", "canceled", "denied")   // completed changes only
+| extend Initiator = coalesce(
+    tostring(InitiatedBy.user.userPrincipalName),
+    tostring(InitiatedBy.app.displayName))
+| extend IsPim = OperationName has "PIM"   // PIM records: role in [0], user in [2]
+| extend TargetUser = iff(IsPim,
+    tostring(TargetResources[2].userPrincipalName),
+    tostring(TargetResources[0].userPrincipalName))
+| extend RoleName = iff(IsPim,
+    tostring(TargetResources[0].displayName),
+    trim('"', tostring(TargetResources[0].modifiedProperties[1].newValue)))
+| project TimeGenerated, OperationName, Initiator, TargetUser, RoleName, Result
+
+// ===== Q35 (07-privileged-roles.md)
+let PrivilegedRoles = dynamic([
+    "Global Administrator",
+    "Privileged Role Administrator",
+    "Security Administrator",
+    "Exchange Administrator",
+    "Intune Administrator",
+    "Application Administrator"
+]);
+AuditLogs
+| where TimeGenerated > ago(7d)
+| where Category == "RoleManagement"
+| where OperationName has_any ("Add member to role", "Add eligible member to role")
+| where OperationName !has_any ("request", "requested", "canceled", "denied")   // completed changes only
+| extend Initiator = coalesce(
+    tostring(InitiatedBy.user.userPrincipalName),
+    tostring(InitiatedBy.app.displayName))
+| extend IsPim = OperationName has "PIM"
+| extend TargetUser = iff(IsPim,
+    tostring(TargetResources[2].userPrincipalName),
+    tostring(TargetResources[0].userPrincipalName))
+| extend RoleName = iff(IsPim,
+    tostring(TargetResources[0].displayName),
+    trim('"', tostring(TargetResources[0].modifiedProperties[1].newValue)))
+| where RoleName has_any (PrivilegedRoles)
+| project TimeGenerated, OperationName, Initiator, TargetUser, RoleName
+| sort by TimeGenerated desc
+
+// ===== Q36 (07-privileged-roles.md)
+let PrivilegedRoles = dynamic(["Global Administrator", "Privileged Role Administrator",
+    "Security Administrator", "Exchange Administrator", "Intune Administrator",
+    "Application Administrator"]);
+AuditLogs
+| where TimeGenerated > ago(7d)
+| where Category == "RoleManagement"
+| where OperationName in ("Add member to role",
+                          "Add member to role outside of PIM (permanent)")
+| extend Initiator = coalesce(
+    tostring(InitiatedBy.user.userPrincipalName),
+    tostring(InitiatedBy.app.displayName))
+| where Initiator !has "MS-PIM"
+| extend IsPim = OperationName has "PIM"
+| extend TargetUser = iff(IsPim,
+    tostring(TargetResources[2].userPrincipalName),
+    tostring(TargetResources[0].userPrincipalName))
+| extend RoleName = iff(IsPim,
+    tostring(TargetResources[0].displayName),
+    trim('"', tostring(TargetResources[0].modifiedProperties[1].newValue)))
+| where RoleName has_any (PrivilegedRoles)
+| project TimeGenerated, OperationName, Initiator, TargetUser, RoleName
+| sort by TimeGenerated desc
+
+// ===== Q37 (07-privileged-roles.md)
+let RoleGroups = dynamic(["SG-Tier0-Admins", "[ROLE_ASSIGNABLE_GROUP_2]"]);
+AuditLogs
+| where TimeGenerated > ago(7d)
+| where OperationName == "Add member to group"
+| extend Initiator = coalesce(
+    tostring(InitiatedBy.user.userPrincipalName),
+    tostring(InitiatedBy.app.displayName))
+| extend NewMember = tostring(TargetResources[0].userPrincipalName)
+| extend GroupName = trim('"', tostring(TargetResources[0].modifiedProperties[1].newValue))
+| where GroupName in~ (RoleGroups)
+| project TimeGenerated, Initiator, NewMember, GroupName
+
+// ===== Q38 (07-privileged-roles.md)
+AuditLogs
+| where TimeGenerated > ago(90d)
+| where Category == "RoleManagement"
+| where OperationName has_any ("Add member to role", "Add eligible member to role")
+| where OperationName !has_any ("request", "requested", "canceled", "denied")   // completed changes only
+| extend Initiator = coalesce(
+    tostring(InitiatedBy.user.userPrincipalName),
+    tostring(InitiatedBy.app.displayName))
+| summarize Assignments = count(), Operations = make_set(OperationName) by Initiator
+| sort by Assignments desc
+
+// ===== Q39 (07-privileged-roles.md)  SKIP: Sentinel only (_GetWatchlist)
+// let PrivilegedRoles = toscalar(_GetWatchlist('PrivilegedRoles') | summarize make_list(RoleName));
+
+// ===== Q40 (07-privileged-roles.md)
+let PrivilegedRoles = toscalar(
+    datatable(RoleName:string) ["Global Administrator", "Privileged Role Administrator",
+        "Security Administrator", "Exchange Administrator"]
+    | summarize make_list(RoleName));
+AuditLogs
+| where TimeGenerated > ago(7d)
+| where Category == "RoleManagement"
+| where OperationName has_any ("Add member to role", "Add eligible member to role")
+| where OperationName !has_any ("request", "requested", "canceled", "denied")
+| extend IsPim = OperationName has "PIM"
+| extend TargetUser = iff(IsPim,
+    tostring(TargetResources[2].userPrincipalName),
+    tostring(TargetResources[0].userPrincipalName))
+| extend RoleName = iff(IsPim,
+    tostring(TargetResources[0].displayName),
+    trim('"', tostring(TargetResources[0].modifiedProperties[1].newValue)))
+| where RoleName has_any (PrivilegedRoles)
+| project TimeGenerated, OperationName, TargetUser, RoleName
+
+// ===== Q41 (08-inbox-rules.md)
+OfficeActivity
+| where TimeGenerated > ago(7d)
+| where Operation in ("New-InboxRule", "Set-InboxRule", "UpdateInboxRules")
+| take 20
+
+// ===== Q42 (08-inbox-rules.md)
+OfficeActivity
+| where TimeGenerated > ago(7d)
+| where Operation in ("New-InboxRule", "Set-InboxRule")
+| extend RuleParams = tostring(Parameters)
+| where RuleParams has_any ("DeleteMessage", "ForwardTo", "RedirectTo", "ForwardAsAttachmentTo")
+    or RuleParams has "MoveToFolder"
+| project TimeGenerated, UserId, ClientIP, Operation, RuleParams
+| sort by TimeGenerated desc
+
+// ===== Q43 (08-inbox-rules.md)
+let Lookback = 1d;
+let SuspectRules = OfficeActivity
+    | where TimeGenerated > ago(Lookback)
+    | where Operation in ("New-InboxRule", "Set-InboxRule")
+    | extend RuleParams = tostring(Parameters)
+    | where RuleParams has_any ("ForwardTo", "RedirectTo", "DeleteMessage")
+    | project RuleTime = TimeGenerated, UserId = tolower(UserId), ClientIP, RuleParams;
+SuspectRules
+| join kind=inner (
+    SigninLogs
+    | where TimeGenerated > ago(Lookback)
+    | where ResultType == "0"
+    | project SignInTime = TimeGenerated, UserId = tolower(UserPrincipalName),
+        SignInIP = IPAddress, Location = tostring(LocationDetails.city), AppDisplayName
+) on UserId
+| where RuleTime between (SignInTime .. (SignInTime + 30m))
+| project UserId, RuleTime, SignInTime, ClientIP, SignInIP, Location, RuleParams
+| sort by RuleTime desc
+
+// ===== Q44 (08-inbox-rules.md)
+let OwnDomains = dynamic(["contoso.com", "[YOURTENANT.ONMICROSOFT.COM]"]);
+OfficeActivity
+| where TimeGenerated > ago(7d)
+| where Operation in ("New-InboxRule", "Set-InboxRule")
+| mv-expand Param = parse_json(Parameters)
+| where tostring(Param.Name) in ("ForwardTo", "RedirectTo", "ForwardAsAttachmentTo")
+| extend Destination = tostring(Param.Value)
+| where not(Destination has_any (OwnDomains))
+| project TimeGenerated, UserId, ClientIP, Operation, Destination
+
+// ===== Q45 (08-inbox-rules.md)
+let TellWords = dynamic(["hacked", "phish", "fraud", "invoice", "payment",
+                         "password", "suspicious", "security"]);
+OfficeActivity
+| where TimeGenerated > ago(7d)
+| where Operation in ("New-InboxRule", "Set-InboxRule")
+| mv-expand Param = parse_json(Parameters)
+| where tostring(Param.Name) in ("SubjectContainsWords", "BodyContainsWords",
+                                  "SubjectOrBodyContainsWords")
+| extend Words = tostring(Param.Value)
+| where Words has_any (TellWords)
+| project TimeGenerated, UserId, ClientIP, Operation, Words
+
+// ===== Q46 (08b-seven-more-hunts.md)
+let Lookback = 1d;          // keep it tight; widen only if it's quiet
+let Threshold = 15;         // start high, come down once you know your baseline
+let ExcludedUsers = dynamic(["[NOISY_SERVICE_ACCOUNT@YOURDOMAIN.COM]"]);
+SigninLogs
+| where TimeGenerated > ago(Lookback)
+| where ResultType != "0"
+| where UserPrincipalName !in~ (ExcludedUsers)
+| summarize FailedAttempts = count(),
+    DistinctIPs = dcount(IPAddress),
+    ErrorCodes = make_set(ResultType, 10),
+    FirstFailure = min(TimeGenerated),
+    LastFailure = max(TimeGenerated)
+    by UserPrincipalName
+| where FailedAttempts >= Threshold
+| sort by FailedAttempts desc
+
+// ===== Q47 (08b-seven-more-hunts.md)
+let Lookback = 7d;          // this one is about the trend, so look back a week
+let LegacyProtocols = dynamic(["Exchange ActiveSync", "IMAP4", "POP3", "SMTP",
+    "Authenticated SMTP", "MAPI Over HTTP", "Exchange Web Services", "Autodiscover",
+    "Exchange Online PowerShell", "Offline Address Book", "Outlook Anywhere (RPC over HTTP)",
+    "Outlook Service", "Reporting Web Services", "Other clients"]);
+SigninLogs
+| where TimeGenerated > ago(Lookback)
+| where ClientAppUsed in~ (LegacyProtocols)   // in~ ignores case; the log's capitals aren't consistent
+| summarize Attempts = count(),
+    Successes = countif(ResultType == "0"),
+    Failures = countif(ResultType != "0"),
+    Users = dcount(UserPrincipalName),
+    SampleUsers = make_set(UserPrincipalName, 20),
+    SourceIPs = dcount(IPAddress)
+    by ClientAppUsed
+| sort by Successes desc, Attempts desc
+
+// ===== Q48 (08b-seven-more-hunts.md)
+let Lookback = 7d;
+AuditLogs
+| where TimeGenerated > ago(Lookback)
+| where LoggedByService == "Conditional Access"
+    or OperationName in~ ("Add Conditional Access policy",
+        "Update Conditional Access policy", "Delete Conditional Access policy")
+| extend Initiator = coalesce(
+    tostring(InitiatedBy.user.userPrincipalName),
+    tostring(InitiatedBy.app.displayName))
+| extend PolicyName = tostring(TargetResources[0].displayName)
+| project TimeGenerated, OperationName, PolicyName, Initiator, Result,
+    Changes = TargetResources[0].modifiedProperties
+| sort by TimeGenerated desc
+
+// ===== Q49 (08b-seven-more-hunts.md)
+let Lookback = 7d;
+AuditLogs
+| where TimeGenerated > ago(Lookback)
+| where OperationName has_any ("Add service principal credentials",
+    "Update application - Certificates and secrets management")
+| extend Initiator = coalesce(
+    tostring(InitiatedBy.user.userPrincipalName),
+    tostring(InitiatedBy.app.displayName))
+| extend TargetApp = tostring(TargetResources[0].displayName)
+| project TimeGenerated, OperationName, TargetApp, Initiator, Result
+| sort by TimeGenerated desc
+
+// ===== Q50 (08b-seven-more-hunts.md)
+let Lookback = 1d;
+let ExpectedCountries = dynamic(["IE", "GB"]);     // [YOUR_COUNTRY_CODES]
+let ExcludedUsers = dynamic(["[KNOWN_TRAVELLER@YOURDOMAIN.COM]"]);
+SigninLogs
+| where TimeGenerated > ago(Lookback)
+| where ResultType == "0"              // successes; failures are a different question
+| where UserPrincipalName !in~ (ExcludedUsers)
+| extend Country = tostring(LocationDetails.countryOrRegion)
+| where isnotempty(Country) and Country !in (ExpectedCountries)
+| summarize SignIns = count(),
+    Users = dcount(UserPrincipalName),
+    SampleUsers = make_set(UserPrincipalName, 20),
+    Apps = make_set(AppDisplayName, 10),
+    FirstSeen = min(TimeGenerated)
+    by Country
+| sort by SignIns desc
+
+// ===== Q51 (08b-seven-more-hunts.md)
+let Baseline = 30d;     // what counts as normal history
+let Recent = 1d;        // the window you're inspecting
+let History = SigninLogs
+    | where TimeGenerated between (ago(Baseline) .. ago(Recent))
+    | where ResultType == "0"
+    | distinct UserPrincipalName, AppDisplayName;
+SigninLogs
+| where TimeGenerated > ago(Recent)
+| where ResultType == "0"
+| join kind=leftanti History on UserPrincipalName, AppDisplayName
+| summarize FirstSeen = min(TimeGenerated),
+    SignIns = count(),
+    IPs = make_set(IPAddress, 5),
+    Countries = make_set(tostring(LocationDetails.countryOrRegion), 5)
+    by UserPrincipalName, AppDisplayName
+| sort by FirstSeen desc
+
+// ===== Q52 (08b-seven-more-hunts.md)
+let Dormancy = 60d;     // how long silent counts as dormant
+let Recent = 1d;
+let ActiveAccounts = SigninLogs
+    | where TimeGenerated between (ago(Dormancy) .. ago(Recent))
+    | where ResultType == "0"
+    | distinct UserPrincipalName;
+SigninLogs
+| where TimeGenerated > ago(Recent)
+| where ResultType == "0"
+| join kind=leftanti ActiveAccounts on UserPrincipalName
+| summarize WokeUpAt = min(TimeGenerated),
+    SignIns = count(),
+    IPs = make_set(IPAddress, 5),
+    Countries = make_set(tostring(LocationDetails.countryOrRegion), 5),
+    Apps = make_set(AppDisplayName, 10)
+    by UserPrincipalName
+| sort by WokeUpAt desc
+
+// ===== Q53 (09-hunt-to-rule.md)
+let Lookback = 1d;
+let NewCountry = SigninLogs
+    | where TimeGenerated > ago(Lookback)
+    | where ResultType == "0"
+    | extend Country = tostring(LocationDetails.countryOrRegion)
+    | where Country !in ("IE", "GB")                    // [YOUR_COUNTRY_CODES]
+    | distinct Account = tolower(UserPrincipalName)
+    | extend Signal = "Sign-in from an unexpected country", Score = 2;
+let FirstTimeAdminTool = SigninLogs
+    | where TimeGenerated > ago(Lookback)
+    | where ResultType == "0"
+    | where AppDisplayName in ("Azure Portal", "Graph Explorer")
+    | join kind=leftanti (
+        SigninLogs
+        | where TimeGenerated between (ago(30d) .. ago(Lookback))
+        | where ResultType == "0"
+        | distinct UserPrincipalName, AppDisplayName
+    ) on UserPrincipalName, AppDisplayName
+    | distinct Account = tolower(UserPrincipalName)
+    | extend Signal = "First use of an admin tool", Score = 2;
+let ForwardingRule = OfficeActivity
+    | where TimeGenerated > ago(Lookback)
+    | where Operation in ("New-InboxRule", "Set-InboxRule")
+    | where tostring(Parameters) has_any ("ForwardTo", "RedirectTo")
+    | distinct Account = tolower(UserId)
+    | extend Signal = "Inbox rule that forwards mail", Score = 3;
+union NewCountry, FirstTimeAdminTool, ForwardingRule
+| summarize TotalScore = sum(Score), Signals = make_set(Signal) by Account
+| where TotalScore >= 4
+| sort by TotalScore desc
+
+// ===== Q54 (10-first-hour.md)
+let Account = "j.murphy@contoso.com";          // [ACCOUNT_UPN]
+let From = ago(1d);                            // [TIME_OF_FIRST_SUSPICIOUS_SIGNIN]
+union
+    (SigninLogs
+    | where TimeGenerated > From
+    | where UserPrincipalName =~ Account
+    | project TimeGenerated, Source = "Sign-in", What = AppDisplayName,
+        Detail = strcat(ResultType, " from ", IPAddress, " (",
+            tostring(LocationDetails.city), ")")),
+    (OfficeActivity
+    | where TimeGenerated > From
+    | where UserId =~ Account
+    | project TimeGenerated, Source = "Mailbox", What = Operation,
+        Detail = strcat(ClientIP, " ", Parameters)),
+    (AuditLogs
+    | where TimeGenerated > From
+    | where tostring(InitiatedBy) contains Account or tostring(TargetResources) contains Account
+    | project TimeGenerated, Source = "Directory", What = OperationName,
+        Detail = tostring(TargetResources[0].displayName))
+| sort by TimeGenerated asc
+
+// ===== Q55 (12-appendix-b-resulttype.md)
+SigninLogs
+| where TimeGenerated > ago(7d)
+| summarize SignIns = count(), Users = dcount(UserPrincipalName)
+    by ResultType, ResultDescription
+| sort by SignIns desc
+
+// ===== Q56 (13-appendix-c-tuning-checklist.md)
+// What does normal look like for denied MFA prompts per user, per 15 minutes?
+// Exclude known incidents first, or the 99th percentile is the attack.
+let Lookback = 30d;
+SigninLogs
+| where TimeGenerated > ago(Lookback)
+| where ResultType == "500121"
+| summarize FailedPrompts = count() by UserPrincipalName, bin(TimeGenerated, 15m)
+| summarize percentiles(FailedPrompts, 50, 95, 99), Max = max(FailedPrompts)
