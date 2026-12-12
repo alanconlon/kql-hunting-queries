@@ -6,6 +6,9 @@
 // Table: SigninLogs
 // MITRE ATT&CK: T1621 Multi-Factor Authentication Request Generation
 // Written up in: https://alanconlon.com/posts/hunting-mfa-fatigue-kql/
+// Times: CreatedDateTime is when the sign-in happened. TimeGenerated is when the
+//   record reached the workspace; denied MFA prompts can arrive 23-45 minutes late
+//   and out of order (tested Dec 2026), so compare on CreatedDateTime.
 // ------------------------------------------------------------------
 let Lookback = 1d;           // how far back to look
 let Threshold = 8;           // failed prompts before a user counts as targeted
@@ -13,7 +16,7 @@ let Threshold = 8;           // failed prompts before a user counts as targeted
 let Failures = SigninLogs
     | where TimeGenerated > ago(Lookback)
     | where ResultType == "500121"
-    | summarize FailedPrompts = count(), LastFail = max(TimeGenerated)
+    | summarize FailedPrompts = count(), LastFail = max(CreatedDateTime)
         by UserPrincipalName
     | where FailedPrompts >= Threshold;
 // Step 2: successful sign-ins for those users that came after the last failure
@@ -21,6 +24,6 @@ SigninLogs
 | where TimeGenerated > ago(Lookback)
 | where ResultType == "0"
 | join kind=inner Failures on UserPrincipalName
-| where TimeGenerated > LastFail
+| where CreatedDateTime > LastFail   // sign-in time, not arrival time
 | project UserPrincipalName, FailedPrompts, LastFail,
-    SuccessAt = TimeGenerated, IPAddress, Location, AppDisplayName
+    SuccessAt = CreatedDateTime, IPAddress, Location, AppDisplayName
