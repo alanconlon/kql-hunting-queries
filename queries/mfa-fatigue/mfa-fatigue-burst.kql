@@ -13,6 +13,6 @@ let Threshold = 8;           // denied prompts per bucket before it's suspicious
 SigninLogs
 | where TimeGenerated > ago(Lookback)
 | where ResultType == "500121"              // 500121 = strong authentication (MFA) failed
-| summarize FailedPrompts = count() by UserPrincipalName, bin(TimeGenerated, Window)
+| summarize FailedPrompts = count() by UserPrincipalName, bin(CreatedDateTime, Window)
 | where FailedPrompts >= Threshold
 | sort by FailedPrompts desc
