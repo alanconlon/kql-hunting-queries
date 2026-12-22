@@ -8,6 +8,8 @@ They're the queries from the [KQL Hunting series](https://alanconlon.com/series/
 
 New to hunting? [Start with the guide](https://alanconlon.com/kql-threat-hunting/): what to hunt first, and in what order. Once a query works, the [free KQL Detection Tuning Checklist](https://alanconlon.com/free-checklist/) covers turning it into an alert your team still trusts.
 
+Want every hunt here taken further, with a practice dataset to run them against? They're collected and extended in the book [KQL Field Guide: Hunting Identity Attacks in Microsoft Sentinel](https://alanconlon.com/book/).
+
 ## The queries
 
 | Query | Finds | MITRE ATT&CK | Write-up |
