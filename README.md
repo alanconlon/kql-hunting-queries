@@ -16,10 +16,10 @@ Want every hunt here taken further, with a practice dataset to run them against?
 |---|---|---|---|
 | [Failed sign-ins by user](queries/getting-started/failed-sign-ins-by-user.kql) | Accounts with the most failed sign-ins | [T1110](https://attack.mitre.org/techniques/T1110/) | [KQL primer](https://alanconlon.com/posts/sentinel-kql-primer/) |
 | [MFA fatigue burst](queries/mfa-fatigue/mfa-fatigue-burst.kql) | Users hit with a burst of denied MFA prompts | [T1621](https://attack.mitre.org/techniques/T1621/) | [Hunting MFA fatigue](https://alanconlon.com/posts/hunting-mfa-fatigue-kql/) |
-| [MFA fatigue then success](queries/mfa-fatigue/mfa-fatigue-then-success.kql) | A prompt burst followed by a successful sign-in | [T1621](https://attack.mitre.org/techniques/T1621/) | [Hunting MFA fatigue](https://alanconlon.com/posts/hunting-mfa-fatigue-kql/) |
+| [MFA fatigue then success](queries/mfa-fatigue/mfa-fatigue-then-success.kql) | A prompt burst followed by a successful sign-in within 30 minutes | [T1621](https://attack.mitre.org/techniques/T1621/) | [Hunting MFA fatigue](https://alanconlon.com/posts/hunting-mfa-fatigue-kql/) |
 | [Password spray by IP](queries/password-spray/password-spray-by-ip.kql) | One source failing against many distinct accounts | [T1110.003](https://attack.mitre.org/techniques/T1110/003/) | [Hunting password spray](https://alanconlon.com/posts/hunting-password-spray-kql/) |
-| [Password spray then success](queries/password-spray/password-spray-then-success.kql) | Successful sign-ins from an IP that was spraying | [T1110.003](https://attack.mitre.org/techniques/T1110/003/) | [Hunting password spray](https://alanconlon.com/posts/hunting-password-spray-kql/) |
-| [Break-glass sign-ins](queries/break-glass/break-glass-sign-ins.kql) | Any successful sign-in to an emergency-access account | [T1078.004](https://attack.mitre.org/techniques/T1078/004/) | [Break-glass accounts](https://alanconlon.com/posts/break-glass-accounts/) |
+| [Password spray then success](queries/password-spray/password-spray-then-success.kql) | Right-password sign-ins from an IP that was spraying, including ones MFA stopped | [T1110.003](https://attack.mitre.org/techniques/T1110/003/) | [Hunting password spray](https://alanconlon.com/posts/hunting-password-spray-kql/) |
+| [Break-glass sign-ins](queries/break-glass/break-glass-sign-ins.kql) | Any sign-in attempt on an emergency-access account | [T1078.004](https://attack.mitre.org/techniques/T1078/004/) | [Break-glass accounts](https://alanconlon.com/posts/break-glass-accounts/) |
 | [Impossible travel](queries/impossible-travel/impossible-travel.kql) | Consecutive successful sign-ins too far apart for the time between them (hops of 500 km or more) | [T1078.004](https://attack.mitre.org/techniques/T1078/004/) | [Hunting impossible travel](https://alanconlon.com/posts/hunting-impossible-travel-kql/) |
 
 ## Using them
@@ -62,6 +62,7 @@ New queries use the same layout.
 
 ## Changelog
 
+- **2027-01-01**: MFA fatigue then success: counts failed prompts in the 30 minutes before each success, and says whether the user has signed in from that address before. Password spray then success: counts accounts per hour, and includes right passwords that MFA or Conditional Access stopped. Break-glass: returns failed attempts too. Password spray by IP: buckets on `CreatedDateTime`.
 - **2026-11-10**: README badges for the licence, last commit and write-ups ([PR #11](https://github.com/alanconlon/kql-hunting-queries/pull/11)), plus a wording fix: not every query has a threshold.
 - **2026-11-03**: Impossible travel: catches sign-ins under a second apart, ignores hops under 500 km, needs both coordinates, and notes that SigninLogs is interactive only ([PR #10](https://github.com/alanconlon/kql-hunting-queries/pull/10)).
 - **2026-11-03**: Impossible travel query ([PR #3](https://github.com/alanconlon/kql-hunting-queries/pull/3)).
