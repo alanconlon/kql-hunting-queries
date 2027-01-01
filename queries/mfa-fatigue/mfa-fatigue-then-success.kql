@@ -1,8 +1,9 @@
 // MFA fatigue that worked: denied-prompt burst followed by a success
 // ------------------------------------------------------------------
-// What it finds: users who had a burst of failed MFA prompts and then
-//   a successful sign-in afterwards. That ordering is what turns a
-//   noisy alert into a probable compromise worth waking someone for.
+// What it finds: users who had a burst of failed MFA prompts inside one
+//   short window, then a successful sign-in soon after the last one. Check
+//   the address and ask the user before you call it a compromise: a
+//   flaky phone can still look like this.
 // Table: SigninLogs
 // MITRE ATT&CK: T1621 Multi-Factor Authentication Request Generation
 // Written up in: https://alanconlon.com/posts/hunting-mfa-fatigue-kql/
@@ -11,19 +12,25 @@
 //   and out of order (tested Dec 2026), so compare on CreatedDateTime.
 // ------------------------------------------------------------------
 let Lookback = 1d;           // how far back to look
-let Threshold = 8;           // failed prompts before a user counts as targeted
-// Step 1: users with a burst of failed MFA prompts, and when the last one was
-let Failures = SigninLogs
+let Window = 15m;            // size of each time bucket
+let Threshold = 8;           // failed prompts in one bucket
+let After = 30m;             // how soon after the flood a success counts
+// Step 1: users with a burst of failed prompts in one window, when it ended and where it came from
+let Floods = SigninLogs
     | where TimeGenerated > ago(Lookback)
     | where ResultType == "500121"
-    | summarize FailedPrompts = count(), LastFail = max(CreatedDateTime)
-        by UserPrincipalName
-    | where FailedPrompts >= Threshold;
-// Step 2: successful sign-ins for those users that came after the last failure
+    | summarize FailedPrompts = count(), LastFail = max(CreatedDateTime),
+        PromptIPs = make_set(IPAddress)
+        by UserPrincipalName, bin(CreatedDateTime, Window)
+    | where FailedPrompts >= Threshold
+    | project UserPrincipalName, FailedPrompts, LastFail, PromptIPs;
+// Step 2: successful sign-ins for those users soon after the burst ended
 SigninLogs
 | where TimeGenerated > ago(Lookback)
 | where ResultType == "0"
-| join kind=inner Failures on UserPrincipalName
-| where CreatedDateTime > LastFail   // sign-in time, not arrival time
-| project UserPrincipalName, FailedPrompts, LastFail,
-    SuccessAt = CreatedDateTime, IPAddress, Location, AppDisplayName
+| join kind=inner Floods on UserPrincipalName
+| where CreatedDateTime between (LastFail .. (LastFail + After))
+// Step 3: did the success come from an address that was also sending the prompts?
+| extend SameSource = set_has_element(PromptIPs, IPAddress)
+| project UserPrincipalName, FailedPrompts, LastFail, SuccessAt = CreatedDateTime,
+    IPAddress, SameSource, PromptIPs, Location, AppDisplayName
