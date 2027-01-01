@@ -62,7 +62,7 @@ New queries use the same layout.
 
 ## Changelog
 
-- **2027-01-01**: MFA fatigue then success: the burst has to fit in one window and the success has to follow within 30 minutes. Password spray then success: counts accounts per hour, and includes right passwords that MFA or Conditional Access stopped. Break-glass: returns failed attempts too. Password spray by IP: buckets on `CreatedDateTime`.
+- **2027-01-01**: MFA fatigue then success: counts failed prompts in the 30 minutes before each success, and says whether the user has signed in from that address before. Password spray then success: counts accounts per hour, and includes right passwords that MFA or Conditional Access stopped. Break-glass: returns failed attempts too. Password spray by IP: buckets on `CreatedDateTime`.
 - **2026-11-10**: README badges for the licence, last commit and write-ups ([PR #11](https://github.com/alanconlon/kql-hunting-queries/pull/11)), plus a wording fix: not every query has a threshold.
 - **2026-11-03**: Impossible travel: catches sign-ins under a second apart, ignores hops under 500 km, needs both coordinates, and notes that SigninLogs is interactive only ([PR #10](https://github.com/alanconlon/kql-hunting-queries/pull/10)).
 - **2026-11-03**: Impossible travel query ([PR #3](https://github.com/alanconlon/kql-hunting-queries/pull/3)).

@@ -1,9 +1,9 @@
 // MFA fatigue that worked: denied-prompt burst followed by a success
 // ------------------------------------------------------------------
-// What it finds: users who had a burst of failed MFA prompts inside one
-//   short window, then a successful sign-in soon after the last one. Check
-//   the address and ask the user before you call it a compromise: a
-//   flaky phone can still look like this.
+// What it finds: users who had a burst of failed MFA prompts in the 30
+//   minutes before a successful sign-in. SeenBefore says whether the user
+//   has signed in from that address in the last two weeks. Ask the user
+//   before you call it a compromise: a flaky phone can look like this.
 // Table: SigninLogs
 // MITRE ATT&CK: T1621 Multi-Factor Authentication Request Generation
 // Written up in: https://alanconlon.com/posts/hunting-mfa-fatigue-kql/
@@ -11,26 +11,36 @@
 //   record reached the workspace; denied MFA prompts can arrive 23-45 minutes late
 //   and out of order (tested Dec 2026), so compare on CreatedDateTime.
 // ------------------------------------------------------------------
-let Lookback = 1d;           // how far back to look
-let Window = 15m;            // size of each time bucket
-let Threshold = 8;           // failed prompts in one bucket
-let After = 30m;             // how soon after the flood a success counts
-// Step 1: users with a burst of failed prompts in one window, when it ended and where it came from
-let Floods = SigninLogs
+let Lookback = 1d;      // how far back to look for the burst and the success
+let Window = 30m;       // the denials must fall within this long before the success
+let Threshold = 8;      // denied prompts in that window before it counts
+let History = 14d;      // how far back to learn each user's usual addresses
+// Step 1: every failed MFA prompt
+let Denials = SigninLogs
     | where TimeGenerated > ago(Lookback)
     | where ResultType == "500121"
-    | summarize FailedPrompts = count(), LastFail = max(CreatedDateTime),
-        PromptIPs = make_set(IPAddress)
-        by UserPrincipalName, bin(CreatedDateTime, Window)
-    | where FailedPrompts >= Threshold
-    | project UserPrincipalName, FailedPrompts, LastFail, PromptIPs;
-// Step 2: successful sign-ins for those users soon after the burst ended
+    | project UserPrincipalName, DeniedAt = CreatedDateTime;   // when it happened, not when it was logged
+// Step 2: the addresses each user normally signs in from
+let UsualIPs = SigninLogs
+    | where TimeGenerated between (ago(History) .. ago(Lookback))
+    | where ResultType == "0"
+    | distinct UserPrincipalName, IPAddress
+    | extend Known = true;
+// Step 3: successes with enough failed prompts just before them
 SigninLogs
 | where TimeGenerated > ago(Lookback)
 | where ResultType == "0"
-| join kind=inner Floods on UserPrincipalName
-| where CreatedDateTime between (LastFail .. (LastFail + After))
-// Step 3: did the success come from an address that was also sending the prompts?
-| extend SameSource = set_has_element(PromptIPs, IPAddress)
-| project UserPrincipalName, FailedPrompts, LastFail, SuccessAt = CreatedDateTime,
-    IPAddress, SameSource, PromptIPs, Location, AppDisplayName
+| project UserPrincipalName, SuccessAt = CreatedDateTime, IPAddress, Location, AppDisplayName
+| distinct *            // Entra sometimes writes the same sign-in twice
+| join kind=inner Denials on UserPrincipalName
+| where DeniedAt between ((SuccessAt - Window) .. SuccessAt)
+| summarize FailedPrompts = count(), LastFail = max(DeniedAt)
+    by UserPrincipalName, SuccessAt, IPAddress, Location, AppDisplayName
+| where FailedPrompts >= Threshold
+// Step 4: is the address one this user has used before?
+| join kind=leftouter UsualIPs on UserPrincipalName, IPAddress
+| extend SeenBefore = coalesce(Known, false)
+| summarize FirstSuccess = min(SuccessAt), FailedPrompts = max(FailedPrompts),
+    LastFail = max(LastFail), Apps = make_set(AppDisplayName, 10)
+    by UserPrincipalName, IPAddress, Location, SeenBefore
+| sort by SeenBefore asc, FirstSuccess desc
